@@ -10,14 +10,16 @@ from src.model import (
     NUMERIC_FEATURES,
     TARGET,
     get_model_coefficients,
+    load_bengaluru_data,
     load_model,
-    make_sample_data,
     predict_price,
+    prepare_training_data,
     train_model,
 )
 
 ROOT = Path(__file__).parent
 MODEL_PATH = ROOT / "models" / "house_price_model.joblib"
+DATA_PATH = ROOT / "data" / "Bengaluru_House_Data.csv"
 
 st.set_page_config(page_title="Hearth | House Price Studio", page_icon="⌂", layout="wide")
 st.markdown(
@@ -71,22 +73,29 @@ st.markdown(
 
 with st.sidebar:
     st.markdown("### Model workspace")
-    st.caption("Bring a CSV of housing records or explore with the included generated demo data.")
+    st.caption("Train on the bundled Bengaluru listings or upload a more recent local dataset.")
     uploaded_file = st.file_uploader("Upload housing CSV", type=["csv"])
+    st.caption("Accepts Bengaluru source data (price in ₹ lakh) or canonical columns (price in INR).")
     if uploaded_file:
         try:
-            training_data = pd.read_csv(uploaded_file)
-            st.success(f"Loaded {len(training_data):,} rows")
+            training_data = prepare_training_data(pd.read_csv(uploaded_file))
+            training_source = f"Uploaded CSV: {uploaded_file.name}"
+            st.success(f"Cleaned {len(training_data):,} listings")
         except Exception as error:
             st.error(f"Could not read CSV: {error}")
-            training_data = make_sample_data()
+            training_data = load_bengaluru_data(DATA_PATH)
+            training_source = "Bundled historical Bengaluru listings"
     else:
-        training_data = make_sample_data()
-        st.info("Using generated demo data. Replace it with real data for meaningful estimates.")
+        training_data = load_bengaluru_data(DATA_PATH)
+        training_source = "Bengaluru House Price Data (Kaggle, historical listings)"
+        st.info(
+            f"Using {len(training_data):,} cleaned Bengaluru listings. "
+            "Historical snapshot; not current market pricing."
+        )
     if st.button("Train / refresh model", type="primary", width="stretch"):
         try:
             with st.spinner("Cleaning data and fitting Linear Regression..."):
-                bundle = train_model(training_data, MODEL_PATH)
+                bundle = train_model(training_data, MODEL_PATH, data_source=training_source)
             st.session_state["model_bundle"] = bundle
             st.success("Model trained and saved.")
         except Exception as error:
@@ -96,10 +105,12 @@ if st.session_state.get("model_bundle", {}).get("model_version") != MODEL_VERSIO
     try:
         saved_bundle = load_model(MODEL_PATH)
         if saved_bundle.get("model_version") != MODEL_VERSION:
-            raise ValueError("Saved model uses an older price scale.")
+            raise ValueError("Saved model uses an older feature schema.")
         st.session_state["model_bundle"] = saved_bundle
     except (FileNotFoundError, KeyError, ValueError):
-        st.session_state["model_bundle"] = train_model(make_sample_data(), MODEL_PATH)
+        st.session_state["model_bundle"] = train_model(
+            training_data, MODEL_PATH, data_source=training_source
+        )
 
 bundle = st.session_state["model_bundle"]
 if "coefficients" not in bundle:
@@ -114,15 +125,41 @@ with left:
     with st.form("prediction_form"):
         numeric_left, numeric_right = st.columns(2)
         with numeric_left:
-            area = st.number_input("Floor area (sq ft)", min_value=100, value=1800, step=50)
-            bedrooms = st.number_input("Bedrooms", min_value=0, max_value=20, value=3, step=1)
-            age = st.number_input("Property age (years)", min_value=0, max_value=200, value=12, step=1)
+            area_min = max(1, int(ranges["area_sqft"][0]))
+            area_max = max(area_min, int(ranges["area_sqft"][1]))
+            area = st.number_input(
+                "Floor area (sq ft)",
+                min_value=area_min,
+                max_value=area_max,
+                value=min(max(1800, area_min), area_max),
+                step=50,
+            )
+            bedrooms_min = max(0, int(ranges["bedrooms"][0]))
+            bedrooms_max = max(bedrooms_min, int(ranges["bedrooms"][1]))
+            bedrooms = st.number_input(
+                "Bedrooms",
+                min_value=bedrooms_min,
+                max_value=bedrooms_max,
+                value=min(max(2, bedrooms_min), bedrooms_max),
+                step=1,
+            )
         with numeric_right:
-            bathrooms = st.number_input("Bathrooms", min_value=0, max_value=20, value=2, step=1)
-            distance = st.number_input("Distance to city (km)", min_value=0.0, value=7.5, step=0.5)
+            bathrooms_min = max(1, int(ranges["bathrooms"][0]))
+            bathrooms_max = max(bathrooms_min, int(ranges["bathrooms"][1]))
+            bathrooms = st.number_input(
+                "Bathrooms",
+                min_value=bathrooms_min,
+                max_value=bathrooms_max,
+                value=min(max(2, bathrooms_min), bathrooms_max),
+                step=1,
+            )
             location_options = bundle["feature_options"]["location"]
-            location = st.selectbox("Location", location_options)
-        property_type = st.selectbox("Property type", bundle["feature_options"]["property_type"])
+            location_default = "Whitefield" if "Whitefield" in location_options else location_options[0]
+            location = st.selectbox(
+                "Bengaluru location",
+                location_options,
+                index=location_options.index(location_default),
+            )
         submitted = st.form_submit_button("Estimate property value", type="primary", width="stretch")
     if submitted:
         try:
@@ -132,10 +169,7 @@ with left:
                     "area_sqft": area,
                     "bedrooms": bedrooms,
                     "bathrooms": bathrooms,
-                    "age_years": age,
-                    "distance_to_city_km": distance,
                     "location": location,
-                    "property_type": property_type,
                 },
             )
             st.markdown(
@@ -149,8 +183,6 @@ with left:
                     "area_sqft": area,
                     "bedrooms": bedrooms,
                     "bathrooms": bathrooms,
-                    "age_years": age,
-                    "distance_to_city_km": distance,
                 }.items()
             )
             if outside_range:
@@ -162,6 +194,7 @@ with left:
 with right:
     st.markdown("### Validation snapshot")
     st.caption(f"Held-out test set · {bundle['rows']:,} cleaned records")
+    st.caption(f"Trained on: {bundle.get('data_source', 'saved dataset')}")
     st.metric("Mean absolute error", format_inr(metrics["mae"]), help="Average absolute difference between predicted and observed test prices, in INR.")
     st.metric("Root mean squared error", format_inr(metrics["rmse"]), help="Penalizes larger prediction errors more heavily, in INR.")
     st.metric("R² score", f"{metrics['r2']:.3f}", help="Fraction of test-set price variation explained by the model.")

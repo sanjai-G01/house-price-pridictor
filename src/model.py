@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -14,60 +15,92 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 TARGET = "price"
-MODEL_VERSION = 3
-NUMERIC_FEATURES = [
-    "area_sqft",
-    "bedrooms",
-    "bathrooms",
-    "age_years",
-    "distance_to_city_km",
-]
-CATEGORICAL_FEATURES = ["location", "property_type"]
+MODEL_VERSION = 4
+NUMERIC_FEATURES = ["area_sqft", "bedrooms", "bathrooms"]
+CATEGORICAL_FEATURES = ["location"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 REQUIRED_COLUMNS = FEATURES + [TARGET]
+SOURCE_COLUMNS = {"total_sqft", "size", "bath", "location", "price"}
+MIN_LOCATION_ROWS = 20
+MIN_PRICE_PER_SQFT_INR = 1_500
+MAX_PRICE_PER_SQFT_INR = 25_000
 
 
-def make_sample_data(rows: int = 800, random_state: int = 42) -> pd.DataFrame:
-    """Create clearly synthetic data so the project runs without a download."""
-    rng = np.random.default_rng(random_state)
-    locations = np.array(["Central", "North", "South", "East", "West"])
-    property_types = np.array(["Apartment", "Townhouse", "Detached"])
-    location = rng.choice(locations, rows, p=[0.22, 0.2, 0.2, 0.19, 0.19])
-    property_type = rng.choice(property_types, rows, p=[0.48, 0.24, 0.28])
-    area = rng.integers(550, 3600, rows)
-    bedrooms = np.clip(np.round(area / 480 + rng.normal(0, 0.8, rows)), 1, 7).astype(int)
-    bathrooms = np.clip(np.round(bedrooms / 1.7 + rng.normal(0, 0.55, rows)), 1, 5).astype(int)
-    age = rng.integers(0, 65, rows)
-    distance = np.round(rng.uniform(0.5, 28, rows), 1)
-    location_premium = pd.Series(location).map(
-        {"Central": 2_200_000, "North": 1_000_000, "South": 450_000, "East": 700_000, "West": 1_350_000}
-    ).to_numpy()
-    type_premium = pd.Series(property_type).map(
-        {"Apartment": 0, "Townhouse": 2_500_000, "Detached": 5_500_000}
-    ).to_numpy()
-    price = (
-        1_500_000
-        + area * 4_800
-        + bedrooms * 175_000
-        + bathrooms * 250_000
-        - age * 18_000
-        - distance * 45_000
-        + location_premium
-        + type_premium
-        + rng.normal(0, 800_000, rows)
-    )
-    return pd.DataFrame(
-        {
-            "area_sqft": area,
-            "bedrooms": bedrooms,
-            "bathrooms": bathrooms,
-            "age_years": age,
-            "distance_to_city_km": distance,
-            "location": location,
-            "property_type": property_type,
-            "price": np.maximum(price, 3_000_000).round(0),
-        }
-    )
+def _parse_area_sqft(value: Any) -> float:
+    if pd.isna(value):
+        return float("nan")
+    text = str(value).strip().lower().replace(",", "")
+    measurements = [float(number) for number in re.findall(r"\d+(?:\.\d+)?", text)]
+    if not measurements:
+        return float("nan")
+    area = sum(measurements) / len(measurements)
+    if "meter" in text:
+        multiplier = 10.7639
+    elif "yard" in text:
+        multiplier = 9
+    elif "acre" in text:
+        multiplier = 43_560
+    elif "cent" in text:
+        multiplier = 435.6
+    elif "guntha" in text:
+        multiplier = 1_089
+    elif "ground" in text:
+        multiplier = 2_400
+    elif "perch" in text:
+        multiplier = 272.25
+    else:
+        multiplier = 1
+    return area * multiplier
+
+
+def _parse_bedrooms(value: Any) -> float:
+    if pd.isna(value):
+        return float("nan")
+    text = str(value).strip().lower()
+    if re.search(r"\brk\b", text):
+        return 0
+    match = re.search(r"\d+", text)
+    return float(match.group()) if match else float("nan")
+
+
+def prepare_training_data(data: pd.DataFrame) -> pd.DataFrame:
+    is_bengaluru_source = SOURCE_COLUMNS.issubset(data.columns)
+    if is_bengaluru_source:
+        prepared = pd.DataFrame(
+            {
+                "area_sqft": data["total_sqft"].map(_parse_area_sqft),
+                "bedrooms": data["size"].map(_parse_bedrooms),
+                "bathrooms": pd.to_numeric(data["bath"], errors="coerce"),
+                "location": data["location"],
+                "price": pd.to_numeric(data["price"], errors="coerce") * 100_000,
+            }
+        )
+    elif set(REQUIRED_COLUMNS).issubset(data.columns):
+        prepared = data[REQUIRED_COLUMNS].copy()
+    else:
+        missing_canonical = sorted(set(REQUIRED_COLUMNS) - set(data.columns))
+        missing_source = sorted(SOURCE_COLUMNS - set(data.columns))
+        raise ValueError(
+            "CSV must use either canonical columns "
+            f"({', '.join(REQUIRED_COLUMNS)}) or Bengaluru source columns "
+            f"({', '.join(sorted(SOURCE_COLUMNS))}). Missing canonical columns: "
+            f"{', '.join(missing_canonical)}."
+        )
+    cleaned = validate_data(prepared)
+    if is_bengaluru_source:
+        price_per_sqft = cleaned[TARGET] / cleaned["area_sqft"]
+        cleaned = cleaned[
+            price_per_sqft.between(
+                MIN_PRICE_PER_SQFT_INR, MAX_PRICE_PER_SQFT_INR
+            )
+        ].reset_index(drop=True)
+        if len(cleaned) < 20:
+            raise ValueError("Too few Bengaluru records remain after price-per-square-foot screening.")
+    return cleaned
+
+
+def load_bengaluru_data(path: str | Path) -> pd.DataFrame:
+    return prepare_training_data(pd.read_csv(path))
 
 
 def validate_data(data: pd.DataFrame) -> pd.DataFrame:
@@ -78,10 +111,14 @@ def validate_data(data: pd.DataFrame) -> pd.DataFrame:
     for column in NUMERIC_FEATURES + [TARGET]:
         cleaned[column] = pd.to_numeric(cleaned[column], errors="coerce")
     cleaned = cleaned.dropna(subset=REQUIRED_COLUMNS)
-    cleaned = cleaned[(cleaned["area_sqft"] > 0) & (cleaned[TARGET] > 0)]
+    cleaned = cleaned[
+        (cleaned["area_sqft"] > 0)
+        & (cleaned["bedrooms"] >= 0)
+        & (cleaned["bathrooms"] > 0)
+        & (cleaned[TARGET] > 0)
+    ]
     cleaned["location"] = cleaned["location"].astype(str).str.strip()
-    cleaned["property_type"] = cleaned["property_type"].astype(str).str.strip()
-    cleaned = cleaned[(cleaned["location"] != "") & (cleaned["property_type"] != "")]
+    cleaned = cleaned[cleaned["location"] != ""]
     if len(cleaned) < 20:
         raise ValueError("At least 20 valid rows are required to train and evaluate the model.")
     return cleaned.reset_index(drop=True)
@@ -99,12 +136,29 @@ def get_model_coefficients(pipeline: Pipeline) -> list[dict[str, Any]]:
     ]
 
 
-def train_model(data: pd.DataFrame, model_path: str | Path | None = None) -> dict[str, Any]:
-    cleaned = validate_data(data)
+def train_model(
+    data: pd.DataFrame,
+    model_path: str | Path | None = None,
+    data_source: str = "Uploaded CSV",
+) -> dict[str, Any]:
+    cleaned = prepare_training_data(data)
     X = cleaned[FEATURES]
     y = cleaned[TARGET]
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42
+    )
+    common_locations = set(
+        X_train["location"].value_counts().loc[lambda counts: counts >= MIN_LOCATION_ROWS].index
+    )
+    if not common_locations:
+        common_locations = set(X_train["location"].unique())
+    X_train = X_train.copy()
+    X_test = X_test.copy()
+    X_train["location"] = X_train["location"].where(
+        X_train["location"].isin(common_locations), "Other"
+    )
+    X_test["location"] = X_test["location"].where(
+        X_test["location"].isin(common_locations), "Other"
     )
     preprocessing = ColumnTransformer(
         [
@@ -119,6 +173,7 @@ def train_model(data: pd.DataFrame, model_path: str | Path | None = None) -> dic
     predictions = pipeline.predict(X_test)
     bundle: dict[str, Any] = {
         "model_version": MODEL_VERSION,
+        "data_source": data_source,
         "pipeline": pipeline,
         "metrics": {
             "mae": float(mean_absolute_error(y_test, predictions)),
@@ -127,9 +182,9 @@ def train_model(data: pd.DataFrame, model_path: str | Path | None = None) -> dic
         },
         "rows": len(cleaned),
         "feature_options": {
-            column: sorted(cleaned[column].unique().tolist())
-            for column in CATEGORICAL_FEATURES
+            "location": sorted(X_train["location"].unique().tolist())
         },
+        "common_locations": sorted(common_locations),
         "coefficients": get_model_coefficients(pipeline),
         "feature_ranges": {
             column: [float(cleaned[column].min()), float(cleaned[column].max())]
@@ -155,4 +210,9 @@ def predict_price(bundle: dict[str, Any], features: dict[str, Any] | pd.DataFram
     missing = sorted(set(FEATURES) - set(row.columns))
     if missing:
         raise ValueError(f"Missing prediction features: {', '.join(missing)}")
-    return float(bundle["pipeline"].predict(row[FEATURES])[0])
+    row = row[FEATURES].copy()
+    if "common_locations" in bundle:
+        row["location"] = row["location"].where(
+            row["location"].isin(bundle["common_locations"]), "Other"
+        )
+    return float(bundle["pipeline"].predict(row)[0])
