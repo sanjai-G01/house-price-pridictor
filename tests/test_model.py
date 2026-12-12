@@ -39,18 +39,19 @@ def test_model_trains_saves_loads_and_predicts(tmp_path):
 
 def test_source_data_keeps_sale_rows_maps_state_and_converts_area():
     source = pd.DataFrame({
-        "exactPrice": [10_000_000, 20_000_000, 20_000_000, 30_000_000] * 5 + [10_000_000],
-        "RentOrSale": ["Sale"] * 20 + ["Rent"],
-        "propertyType": ["Apartment"] * 21,
-        "city": ["Patna"] * 21,
-        "carpetArea": [1000, 100, 1000, 1] * 5 + [1000],
-        "carpetAreaUnit": ["Sq-ft", "Sq-m", "Sq-yrd", "Kanal"] * 5 + ["Sq-ft"],
-        "bedrooms": [2, 3, 2, 4] * 5 + [2],
-        "bathrooms": [1, 2, 2, 3] * 5 + [1],
+        "exactPrice": [10_000_000, 20_000_000, 20_000_000, 30_000_000] * 5 + [30_000_000, 10_000_000],
+        "RentOrSale": ["Sale"] * 21 + ["Rent"],
+        "propertyType": ["Apartment"] * 20 + ["Penthouse", "Apartment"],
+        "city": ["Patna"] * 22,
+        "carpetArea": [1000, 100, 1000, 1] * 5 + [1, 1000],
+        "carpetAreaUnit": ["Sq-ft", "Sq-m", "Sq-yrd", "Kanal"] * 5 + ["Kanal", "Sq-ft"],
+        "bedrooms": [2, 3, 2, 4] * 5 + [4, 2],
+        "bathrooms": [1, 2, 2, 3] * 5 + [3, 1],
     })
     prepared = prepare_training_data(source)
 
     assert len(prepared) == 20
+    assert "Penthouse" not in set(prepared["property_type"])
     assert prepared.loc[0, "price"] == 10_000_000
     assert prepared.loc[0, "state"] == "Bihar"
     assert prepared.loc[1, "area_sqft"] == pytest.approx(1_076.39)

@@ -14,7 +14,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 TARGET = "price"
-MODEL_VERSION = 5
+MODEL_VERSION = 6
 NUMERIC_FEATURES = ["area_sqft", "bedrooms", "bathrooms"]
 CATEGORICAL_FEATURES = ["state", "city", "property_type"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
@@ -31,6 +31,7 @@ INDIA_SOURCE_COLUMNS = {
 }
 MIN_STATE_ROWS = 50
 MIN_CATEGORY_ROWS = 20
+EXCLUDED_PROPERTY_TYPES = {"penthouse"}
 MIN_PRICE_PER_SQFT_INR = 1_000
 MAX_PRICE_PER_SQFT_INR = 150_000
 INDIAN_STATES_AND_UTS = [
@@ -141,6 +142,11 @@ def prepare_training_data(data: pd.DataFrame) -> pd.DataFrame:
             f"({', '.join(REQUIRED_COLUMNS)}) or the India 2023 source schema. "
             f"Missing canonical columns: {', '.join(missing_canonical)}."
         )
+    prepared = prepared.loc[
+        ~prepared["property_type"].astype(str).str.strip().str.casefold().isin(
+            EXCLUDED_PROPERTY_TYPES
+        )
+    ]
     cleaned = validate_data(prepared)
     if is_india_source:
         price_per_sqft = cleaned[TARGET] / cleaned["area_sqft"]

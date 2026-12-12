@@ -19,7 +19,7 @@ Open the local URL printed by Streamlit. The app loads and cleans the bundled In
 
 ## Data Source and Cleaning
 
-The bundled [`India_House_Prices_2023.csv`](data/India_House_Prices_2023.csv) is from [House Prices in India 2023 on Kaggle](https://www.kaggle.com/datasets/rajarshiroy0123/house-prices-in-india-2023), marked CC0 1.0. Its publisher describes the data as scraped from MagicBricks and says it covers metropolitan areas. The app filters `RentOrSale` to `Sale`, maps the source's named cities to States/UTs, converts supported carpet-area units to square feet, and excludes rows with missing area, unknown cities, or prices outside ₹1,000–₹1,50,000 per sq ft. The source's `exactPrice` is interpreted as INR. Only about 6,136 of the original 27,900 mixed sale/rent rows remain after cleaning.
+The bundled [`India_House_Prices_2023.csv`](data/India_House_Prices_2023.csv) is from [House Prices in India 2023 on Kaggle](https://www.kaggle.com/datasets/rajarshiroy0123/house-prices-in-india-2023), marked CC0 1.0. Its publisher describes the data as scraped from MagicBricks and says it covers metropolitan areas. The app filters `RentOrSale` to `Sale`, removes Penthouse records, maps the source's named cities to States/UTs, converts supported carpet-area units to square feet, and excludes rows with missing area, unknown cities, or prices outside ₹1,000–₹1,50,000 per sq ft. The source's `exactPrice` is interpreted as INR. Only about 6,099 of the original 27,900 mixed sale/rent rows remain after cleaning.
 
 ## State Coverage
 
@@ -39,7 +39,7 @@ For all-India coverage, upload a canonical CSV with one sale listing per row and
 | `property_type` | category | `Apartment` |
 | `price` | number, INR | `12500000` |
 
-`12500000` means ₹1,25,00,000. Use sale prices, not monthly rents, and keep price and area units consistent. At least 20 complete rows are required overall; each State/UT needs at least 50 training rows before its estimates are enabled. A random 20% holdout is used for evaluation. On the bundled cleaned data, the current holdout gives MAE about ₹94 lakh, RMSE about ₹2.36 crore, and R² about 0.623. The large errors are a warning that predictions are rough comparisons, not appraisals.
+`12500000` means ₹1,25,00,000. Use sale prices, not monthly rents, and keep price and area units consistent. At least 20 complete rows are required overall; each State/UT needs at least 50 training rows before its estimates are enabled. A random 20% holdout is used for evaluation. On the bundled cleaned data without Penthouses, the current holdout gives MAE about ₹89 lakh, RMSE about ₹1.61 crore, and R² about 0.671. The errors are a warning that predictions are rough comparisons, not appraisals.
 
 ## Train from the command line
 
