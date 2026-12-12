@@ -2,7 +2,7 @@
 
 A Streamlit house-price model built with Python, Pandas, NumPy, scikit-learn, and Linear Regression. It uses a public 2023 MagicBricks listing scrape, keeps sale listings separate from rentals, converts listing areas to square feet, maps cities to states, and displays estimates in INR.
 
-> This is historical asking-price data, not a live feed or verified transaction record. The bundled source supports 8 States plus Chandigarh; it does not contain sale records for every State/UT. The app lists all 36 regions but disables estimates where training data is absent. Upload appropriately sourced data to enable more regions. Metrics are from a random holdout in this historical dataset and do not establish current-market accuracy.
+> This is historical asking-price data, not a live feed or verified transaction record. The bundled source supports 8 States plus Chandigarh directly. For other States/UTs, the app provides a clearly labeled national baseline that does not learn state or city price differences. Upload local sale data for a regional model. Metrics are from a random holdout in this historical dataset and do not establish current-market accuracy.
 
 ## Run locally
 
@@ -23,7 +23,7 @@ The bundled [`India_House_Prices_2023.csv`](data/India_House_Prices_2023.csv) is
 
 ## State Coverage
 
-The bundled sale records support Bihar, Chandigarh, Chhattisgarh, Goa, Madhya Pradesh, Maharashtra, Rajasthan, Uttar Pradesh, and Uttarakhand. Sikkim has too few cleaned sale records to train a reliable regional category. Other States/UTs appear in the selector as data-needed options, not as estimates. The app requires at least 50 training rows for a State/UT to enable its selector entry.
+The bundled sale records support Bihar, Chandigarh, Chhattisgarh, Goa, Madhya Pradesh, Maharashtra, Rajasthan, Uttar Pradesh, and Uttarakhand. Sikkim has too few cleaned sale records to train a reliable regional category. These regions use the state-aware model; uncovered regions use a pooled national baseline trained without state or city features. That fallback is an approximation, not an inferred local market rate. The app requires at least 50 training rows for a State/UT to enable direct estimates.
 
 ## Uploading Data
 
@@ -39,7 +39,7 @@ For all-India coverage, upload a canonical CSV with one sale listing per row and
 | `property_type` | category | `Apartment` |
 | `price` | number, INR | `12500000` |
 
-`12500000` means ₹1,25,00,000. Use sale prices, not monthly rents, and keep price and area units consistent. At least 20 complete rows are required overall; each State/UT needs at least 50 training rows before its estimates are enabled. A random 20% holdout is used for evaluation. On the bundled cleaned data without Penthouses, the current holdout gives MAE about ₹89 lakh, RMSE about ₹1.61 crore, and R² about 0.671. The errors are a warning that predictions are rough comparisons, not appraisals.
+`12500000` means ₹1,25,00,000. Use sale prices, not monthly rents, and keep price and area units consistent. At least 20 complete rows are required overall; each State/UT needs at least 50 training rows before direct regional estimates are enabled. A random 20% holdout is used for evaluation. On the bundled data without Penthouses, the regional model has MAE about ₹89 lakh, RMSE about ₹1.61 crore, and R² about 0.671; the national baseline has MAE about ₹1.17 crore, RMSE about ₹1.94 crore, and R² about 0.522. The errors are a warning that predictions are rough comparisons, not appraisals.
 
 ## Train from the command line
 

@@ -7,6 +7,7 @@ from src.model import (
     FEATURES,
     get_model_coefficients,
     load_india_data,
+    predict_national_baseline,
     predict_price,
     prepare_training_data,
     train_model,
@@ -27,6 +28,7 @@ def test_model_trains_saves_loads_and_predicts(tmp_path):
     assert model_path.exists()
     assert bundle["rows"] == 120
     assert bundle["metrics"]["mae"] >= 0
+    assert bundle["national_metrics"]["mae"] >= 0
     assert bundle["coefficients"]
     assert get_model_coefficients(loaded["pipeline"]) == loaded["coefficients"]
     assert loaded["data_source"] == "India test records"
@@ -35,6 +37,15 @@ def test_model_trains_saves_loads_and_predicts(tmp_path):
         predict_price(loaded, data.iloc[0][FEATURES].to_dict()),
         float,
     )
+    assert predict_national_baseline(
+        loaded,
+        {
+            "area_sqft": 1600,
+            "bedrooms": 3,
+            "bathrooms": 2,
+            "property_type": "Apartment",
+        },
+    ) > 0
 
 
 def test_source_data_keeps_sale_rows_maps_state_and_converts_area():

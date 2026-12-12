@@ -13,6 +13,7 @@ from src.model import (
     get_model_coefficients,
     load_india_data,
     load_model,
+    predict_national_baseline,
     predict_price,
     prepare_training_data,
     train_model,
@@ -74,7 +75,7 @@ st.markdown(
 
 with st.sidebar:
     st.markdown("### Model workspace")
-    st.caption("All Indian States and Union Territories are listed. Predictions require enough sale records for that region.")
+    st.caption("All States and Union Territories are available. Regions without direct sale listings use an approximate national baseline.")
     uploaded_file = st.file_uploader("Upload housing CSV", type=["csv"])
     st.caption("Accepts the bundled India 2023 source schema or canonical columns with price in INR.")
     if uploaded_file:
@@ -91,7 +92,7 @@ with st.sidebar:
         training_source = "Kaggle India 2023 MagicBricks sale listings"
         st.info(
             f"Using {len(training_data):,} cleaned sale listings. "
-            "Historical asking prices, not live data."
+            "Historical asking prices; uncovered regions use a pooled national baseline."
         )
     if st.button("Train / refresh model", type="primary", width="stretch"):
         try:
@@ -121,12 +122,12 @@ metrics = bundle["metrics"]
 left, right = st.columns([1.15, 0.85], gap="large")
 with left:
     st.markdown("### Property profile")
-    st.caption("Choose a State/UT with sale records, then enter property details.")
+    st.caption("Choose any State/UT, then enter property details.")
     ranges = bundle["feature_ranges"]
     supported_states = bundle["feature_options"]["states"]
     st.caption(
-        f"Bundled model supports {len(supported_states)} of {len(INDIAN_STATES_AND_UTS)} States/UTs. "
-        "Upload data to extend coverage."
+        f"Direct sale data covers {len(supported_states)} of {len(INDIAN_STATES_AND_UTS)} States/UTs; "
+        "others use an approximate national baseline."
     )
     default_state = "Maharashtra" if "Maharashtra" in supported_states else (
         supported_states[0] if supported_states else INDIAN_STATES_AND_UTS[0]
@@ -135,7 +136,7 @@ with left:
         "State / Union Territory",
         INDIAN_STATES_AND_UTS,
         index=INDIAN_STATES_AND_UTS.index(default_state),
-        format_func=lambda state: state if state in supported_states else f"{state} · data needed",
+        format_func=lambda state: state if state in supported_states else f"{state} · approximate",
     )
     state_supported = selected_state in bundle["feature_options"]["cities_by_state"]
     if state_supported:
@@ -146,9 +147,9 @@ with left:
         )
     else:
         city = None
-        st.warning(
-            f"No supported sale data for {selected_state} in the bundled dataset. "
-            "Upload sale records for this State/UT and retrain to enable estimates."
+        st.info(
+            f"No direct sale data for {selected_state}. Using a pooled national baseline; "
+            "state and city price differences are not learned. Upload local sale records for a regional estimate."
         )
     with st.form("prediction_form"):
         numeric_left, numeric_right = st.columns(2)
@@ -187,23 +188,25 @@ with left:
             "Estimate property value",
             type="primary",
             width="stretch",
-            disabled=not state_supported,
         )
     if submitted:
         try:
-            estimate = predict_price(
-                bundle,
-                {
-                    "area_sqft": area,
-                    "bedrooms": bedrooms,
-                    "bathrooms": bathrooms,
-                    "state": selected_state,
-                    "city": city,
-                    "property_type": property_type,
-                },
+            features = {
+                "area_sqft": area,
+                "bedrooms": bedrooms,
+                "bathrooms": bathrooms,
+                "property_type": property_type,
+            }
+            if state_supported:
+                features.update({"state": selected_state, "city": city})
+                estimate = predict_price(bundle, features)
+            else:
+                estimate = predict_national_baseline(bundle, features)
+            estimate_label = (
+                "Estimated market value" if state_supported else "Approximate national baseline"
             )
             st.markdown(
-                f'<div class="estimate"><div class="estimate-label">Estimated market value</div>'
+                f'<div class="estimate"><div class="estimate-label">{estimate_label}</div>'
                 f'<div class="estimate-value">{format_inr(estimate)}</div></div>',
                 unsafe_allow_html=True,
             )
@@ -217,7 +220,7 @@ with left:
             )
             if outside_range:
                 st.warning("One or more values are outside the training data range; treat this estimate cautiously.")
-            st.caption("Model estimate only, not a professional appraisal or financial advice.")
+            st.caption("Historical listing-based estimate only; not a current appraisal or financial advice.")
         except Exception as error:
             st.error(f"Prediction failed: {error}")
 
@@ -225,12 +228,16 @@ with right:
     st.markdown("### Validation snapshot")
     st.caption(f"Held-out test set · {bundle['rows']:,} cleaned records")
     st.caption(f"Trained on: {bundle.get('data_source', 'saved dataset')}")
-    st.metric("Mean absolute error", format_inr(metrics["mae"]), help="Average absolute difference between predicted and observed test prices, in INR.")
-    st.metric("Root mean squared error", format_inr(metrics["rmse"]), help="Penalizes larger prediction errors more heavily, in INR.")
-    st.metric("R² score", f"{metrics['r2']:.3f}", help="Fraction of test-set price variation explained by the model.")
+    display_metrics = bundle["metrics"] if state_supported else bundle["national_metrics"]
+    st.caption("Regional model" if state_supported else "Pooled national model · no state/city adjustment")
+    st.metric("Mean absolute error", format_inr(display_metrics["mae"]), help="Average absolute difference between predicted and observed test prices, in INR.")
+    st.metric("Root mean squared error", format_inr(display_metrics["rmse"]), help="Penalizes larger prediction errors more heavily, in INR.")
+    st.metric("R² score", f"{display_metrics['r2']:.3f}", help="Fraction of test-set price variation explained by the selected model.")
     st.markdown("### Feature signals")
     st.caption("Largest absolute Linear Regression coefficients. Numeric effects are per standard deviation; category effects are relative to the reference category.")
-    coefficient_data = pd.DataFrame(bundle["coefficients"])
+    coefficient_data = pd.DataFrame(
+        bundle["coefficients"] if state_supported else bundle["national_coefficients"]
+    )
     coefficient_data["abs_effect"] = coefficient_data["price_effect"].abs()
     coefficient_data = coefficient_data.nlargest(6, "abs_effect").drop(columns="abs_effect")
     coefficient_data["price_effect"] = coefficient_data["price_effect"].map(

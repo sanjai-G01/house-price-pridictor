@@ -14,9 +14,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 TARGET = "price"
-MODEL_VERSION = 6
+MODEL_VERSION = 8
 NUMERIC_FEATURES = ["area_sqft", "bedrooms", "bathrooms"]
 CATEGORICAL_FEATURES = ["state", "city", "property_type"]
+NATIONAL_FEATURES = NUMERIC_FEATURES + ["property_type"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 REQUIRED_COLUMNS = FEATURES + [TARGET]
 INDIA_SOURCE_COLUMNS = {
@@ -201,6 +202,18 @@ def get_model_coefficients(pipeline: Pipeline) -> list[dict[str, Any]]:
     ]
 
 
+def _make_pipeline(numeric_features: list[str], categorical_features: list[str]) -> Pipeline:
+    preprocessing = ColumnTransformer(
+        [
+            ("numeric", StandardScaler(), numeric_features),
+            ("categorical", OneHotEncoder(handle_unknown="ignore"), categorical_features),
+        ]
+    )
+    return Pipeline(
+        [("preprocessing", preprocessing), ("regressor", LinearRegression())]
+    )
+
+
 def train_model(
     data: pd.DataFrame,
     model_path: str | Path | None = None,
@@ -224,17 +237,12 @@ def train_model(
         common_values[column] = sorted(common)
         X_train[column] = X_train[column].where(X_train[column].isin(common), "Other")
         X_test[column] = X_test[column].where(X_test[column].isin(common), "Other")
-    preprocessing = ColumnTransformer(
-        [
-            ("numeric", StandardScaler(), NUMERIC_FEATURES),
-            ("categorical", OneHotEncoder(handle_unknown="ignore"), CATEGORICAL_FEATURES),
-        ]
-    )
-    pipeline = Pipeline(
-        [("preprocessing", preprocessing), ("regressor", LinearRegression())]
-    )
+    pipeline = _make_pipeline(NUMERIC_FEATURES, CATEGORICAL_FEATURES)
     pipeline.fit(X_train, y_train)
     predictions = pipeline.predict(X_test)
+    national_pipeline = _make_pipeline(NUMERIC_FEATURES, ["property_type"])
+    national_pipeline.fit(X_train[NATIONAL_FEATURES], y_train)
+    national_predictions = national_pipeline.predict(X_test[NATIONAL_FEATURES])
     bundle: dict[str, Any] = {
         "model_version": MODEL_VERSION,
         "data_source": data_source,
@@ -244,6 +252,13 @@ def train_model(
             "rmse": float(np.sqrt(mean_squared_error(y_test, predictions))),
             "r2": float(r2_score(y_test, predictions)),
         },
+        "national_metrics": {
+            "mae": float(mean_absolute_error(y_test, national_predictions)),
+            "rmse": float(np.sqrt(mean_squared_error(y_test, national_predictions))),
+            "r2": float(r2_score(y_test, national_predictions)),
+        },
+        "national_pipeline": national_pipeline,
+        "national_coefficients": get_model_coefficients(national_pipeline),
         "rows": len(cleaned),
         "feature_options": {
             "states": sorted(
@@ -295,3 +310,11 @@ def predict_price(bundle: dict[str, Any], features: dict[str, Any] | pd.DataFram
         if common is not None:
             row[column] = row[column].where(row[column].isin(common), "Other")
     return float(bundle["pipeline"].predict(row)[0])
+
+
+def predict_national_baseline(bundle: dict[str, Any], features: dict[str, Any]) -> float:
+    row = pd.DataFrame([features])
+    missing = sorted(set(NATIONAL_FEATURES) - set(row.columns))
+    if missing:
+        raise ValueError(f"Missing approximate prediction features: {', '.join(missing)}")
+    return float(bundle["national_pipeline"].predict(row[NATIONAL_FEATURES])[0])
