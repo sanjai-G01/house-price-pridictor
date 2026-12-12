@@ -6,11 +6,12 @@ import streamlit as st
 from src.formatting import format_inr
 from src.model import (
     CATEGORICAL_FEATURES,
+    INDIAN_STATES_AND_UTS,
     MODEL_VERSION,
     NUMERIC_FEATURES,
     TARGET,
     get_model_coefficients,
-    load_bengaluru_data,
+    load_india_data,
     load_model,
     predict_price,
     prepare_training_data,
@@ -19,9 +20,9 @@ from src.model import (
 
 ROOT = Path(__file__).parent
 MODEL_PATH = ROOT / "models" / "house_price_model.joblib"
-DATA_PATH = ROOT / "data" / "Bengaluru_House_Data.csv"
+DATA_PATH = ROOT / "data" / "India_House_Prices_2023.csv"
 
-st.set_page_config(page_title="Hearth | House Price Studio", page_icon="⌂", layout="wide")
+st.set_page_config(page_title="Hearth | India House Price Studio", page_icon="⌂", layout="wide")
 st.markdown(
     """
     <style>
@@ -66,35 +67,35 @@ st.markdown(
 
 st.markdown(
     '<div class="hero"><div class="eyebrow">PROPERTY ANALYTICS / MODEL 01</div>'
-    '<h1>Hearth Price Studio</h1>'
-    '<p>Explore the signals behind a home\'s estimated value. Train a transparent linear model, then try a property profile.</p></div>',
+    '<h1>India House Price Studio</h1>'
+    '<p>Explore listing-based estimates across Indian cities. Train a transparent model on sale records, then test a property profile.</p></div>',
     unsafe_allow_html=True,
 )
 
 with st.sidebar:
     st.markdown("### Model workspace")
-    st.caption("Train on the bundled Bengaluru listings or upload a more recent local dataset.")
+    st.caption("All Indian States and Union Territories are listed. Predictions require enough sale records for that region.")
     uploaded_file = st.file_uploader("Upload housing CSV", type=["csv"])
-    st.caption("Accepts Bengaluru source data (price in ₹ lakh) or canonical columns (price in INR).")
+    st.caption("Accepts the bundled India 2023 source schema or canonical columns with price in INR.")
     if uploaded_file:
         try:
             training_data = prepare_training_data(pd.read_csv(uploaded_file))
             training_source = f"Uploaded CSV: {uploaded_file.name}"
-            st.success(f"Cleaned {len(training_data):,} listings")
+            st.success(f"Cleaned {len(training_data):,} sale listings")
         except Exception as error:
             st.error(f"Could not read CSV: {error}")
-            training_data = load_bengaluru_data(DATA_PATH)
-            training_source = "Bundled historical Bengaluru listings"
+            training_data = load_india_data(DATA_PATH)
+            training_source = "Kaggle India 2023 sale listings"
     else:
-        training_data = load_bengaluru_data(DATA_PATH)
-        training_source = "Bengaluru House Price Data (Kaggle, historical listings)"
+        training_data = load_india_data(DATA_PATH)
+        training_source = "Kaggle India 2023 MagicBricks sale listings"
         st.info(
-            f"Using {len(training_data):,} cleaned Bengaluru listings. "
-            "Historical snapshot; not current market pricing."
+            f"Using {len(training_data):,} cleaned sale listings. "
+            "Historical asking prices, not live data."
         )
     if st.button("Train / refresh model", type="primary", width="stretch"):
         try:
-            with st.spinner("Cleaning data and fitting Linear Regression..."):
+            with st.spinner("Cleaning sale data and fitting Linear Regression..."):
                 bundle = train_model(training_data, MODEL_PATH, data_source=training_source)
             st.session_state["model_bundle"] = bundle
             st.success("Model trained and saved.")
@@ -120,8 +121,35 @@ metrics = bundle["metrics"]
 left, right = st.columns([1.15, 0.85], gap="large")
 with left:
     st.markdown("### Property profile")
-    st.caption("Adjust the details to see how the trained model responds.")
+    st.caption("Choose a State/UT with sale records, then enter property details.")
     ranges = bundle["feature_ranges"]
+    supported_states = bundle["feature_options"]["states"]
+    st.caption(
+        f"Bundled model supports {len(supported_states)} of {len(INDIAN_STATES_AND_UTS)} States/UTs. "
+        "Upload data to extend coverage."
+    )
+    default_state = "Maharashtra" if "Maharashtra" in supported_states else (
+        supported_states[0] if supported_states else INDIAN_STATES_AND_UTS[0]
+    )
+    selected_state = st.selectbox(
+        "State / Union Territory",
+        INDIAN_STATES_AND_UTS,
+        index=INDIAN_STATES_AND_UTS.index(default_state),
+        format_func=lambda state: state if state in supported_states else f"{state} · data needed",
+    )
+    state_supported = selected_state in bundle["feature_options"]["cities_by_state"]
+    if state_supported:
+        city_options = bundle["feature_options"]["cities_by_state"][selected_state]
+        city = st.selectbox("City", city_options)
+        st.caption(
+            f"{bundle['state_counts'].get(selected_state, 0):,} training listings for {selected_state}."
+        )
+    else:
+        city = None
+        st.warning(
+            f"No supported sale data for {selected_state} in the bundled dataset. "
+            "Upload sale records for this State/UT and retrain to enable estimates."
+        )
     with st.form("prediction_form"):
         numeric_left, numeric_right = st.columns(2)
         with numeric_left:
@@ -153,14 +181,14 @@ with left:
                 value=min(max(2, bathrooms_min), bathrooms_max),
                 step=1,
             )
-            location_options = bundle["feature_options"]["location"]
-            location_default = "Whitefield" if "Whitefield" in location_options else location_options[0]
-            location = st.selectbox(
-                "Bengaluru location",
-                location_options,
-                index=location_options.index(location_default),
-            )
-        submitted = st.form_submit_button("Estimate property value", type="primary", width="stretch")
+            property_type_options = bundle["feature_options"]["property_type"]
+            property_type = st.selectbox("Property type", property_type_options)
+        submitted = st.form_submit_button(
+            "Estimate property value",
+            type="primary",
+            width="stretch",
+            disabled=not state_supported,
+        )
     if submitted:
         try:
             estimate = predict_price(
@@ -169,7 +197,9 @@ with left:
                     "area_sqft": area,
                     "bedrooms": bedrooms,
                     "bathrooms": bathrooms,
-                    "location": location,
+                    "state": selected_state,
+                    "city": city,
+                    "property_type": property_type,
                 },
             )
             st.markdown(

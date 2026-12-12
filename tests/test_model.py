@@ -4,23 +4,24 @@ import pandas as pd
 import pytest
 
 from src.model import (
+    FEATURES,
     get_model_coefficients,
-    load_bengaluru_data,
+    load_india_data,
     predict_price,
     prepare_training_data,
     train_model,
     validate_data,
 )
 
-DATA_PATH = Path(__file__).parents[1] / "data" / "Bengaluru_House_Data.csv"
+DATA_PATH = Path(__file__).parents[1] / "data" / "India_House_Prices_2023.csv"
 
 
 def test_model_trains_saves_loads_and_predicts(tmp_path):
     from src.model import load_model
 
     model_path = tmp_path / "models" / "house_price.joblib"
-    data = load_bengaluru_data(DATA_PATH).head(120)
-    bundle = train_model(data, model_path, data_source="Bengaluru test records")
+    data = load_india_data(DATA_PATH).head(120)
+    bundle = train_model(data, model_path, data_source="India test records")
     loaded = load_model(model_path)
 
     assert model_path.exists()
@@ -28,38 +29,41 @@ def test_model_trains_saves_loads_and_predicts(tmp_path):
     assert bundle["metrics"]["mae"] >= 0
     assert bundle["coefficients"]
     assert get_model_coefficients(loaded["pipeline"]) == loaded["coefficients"]
-    assert loaded["data_source"] == "Bengaluru test records"
+    assert loaded["data_source"] == "India test records"
+    assert loaded["feature_options"]["states"]
     assert isinstance(
-        predict_price(
-            loaded,
-            {
-                "area_sqft": 1600,
-                "bedrooms": 3,
-                "bathrooms": 2,
-                "location": "Whitefield",
-            },
-        ),
+        predict_price(loaded, data.iloc[0][FEATURES].to_dict()),
         float,
     )
 
 
-def test_source_data_converts_ranges_units_and_lakh_prices():
-    source = pd.DataFrame(
-        {
-            "total_sqft": ["1000", "100 - 200", "1000Sq. Meter", "1Guntha"] * 5,
-            "size": ["2 BHK", "1 RK", "3 Bedroom", "4 BHK"] * 5,
-            "bath": [2, 1, 2, 3] * 5,
-            "location": ["Whitefield", "Indiranagar", "Electronic City", "Hebbal"] * 5,
-            "price": [100, 25, 200, 75] * 5,
-        }
-    )
+def test_source_data_keeps_sale_rows_maps_state_and_converts_area():
+    source = pd.DataFrame({
+        "exactPrice": [10_000_000, 20_000_000, 20_000_000, 30_000_000] * 5 + [10_000_000],
+        "RentOrSale": ["Sale"] * 20 + ["Rent"],
+        "propertyType": ["Apartment"] * 21,
+        "city": ["Patna"] * 21,
+        "carpetArea": [1000, 100, 1000, 1] * 5 + [1000],
+        "carpetAreaUnit": ["Sq-ft", "Sq-m", "Sq-yrd", "Kanal"] * 5 + ["Sq-ft"],
+        "bedrooms": [2, 3, 2, 4] * 5 + [2],
+        "bathrooms": [1, 2, 2, 3] * 5 + [1],
+    })
     prepared = prepare_training_data(source)
 
+    assert len(prepared) == 20
     assert prepared.loc[0, "price"] == 10_000_000
-    assert prepared.loc[1, "area_sqft"] == 150
-    assert prepared.loc[1, "bedrooms"] == 0
-    assert prepared.loc[2, "area_sqft"] == pytest.approx(10_763.9)
-    assert prepared.loc[3, "area_sqft"] == 1_089
+    assert prepared.loc[0, "state"] == "Bihar"
+    assert prepared.loc[1, "area_sqft"] == pytest.approx(1_076.39)
+    assert prepared.loc[2, "area_sqft"] == 9_000
+    assert prepared.loc[3, "area_sqft"] == 5_445
+
+
+def test_bundled_data_is_sale_only_and_documents_partial_coverage():
+    data = load_india_data(DATA_PATH)
+
+    assert len(data) > 1_000
+    assert {"Bihar", "Maharashtra", "Uttar Pradesh"}.issubset(set(data["state"]))
+    assert "Kerala" not in set(data["state"])
 
 
 def test_validation_rejects_missing_columns():
@@ -73,7 +77,9 @@ def test_validation_requires_enough_clean_rows():
             "area_sqft": [900] * 10,
             "bedrooms": [2] * 10,
             "bathrooms": [1] * 10,
-            "location": ["Whitefield"] * 10,
+            "state": ["Bihar"] * 10,
+            "city": ["Patna"] * 10,
+            "property_type": ["Apartment"] * 10,
             "price": [5_000_000] * 10,
         }
     )

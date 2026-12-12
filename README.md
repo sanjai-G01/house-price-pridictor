@@ -1,8 +1,8 @@
-# Hearth Price Studio
+# India House Price Studio
 
-An end-to-end house-price model built with Python, Pandas, NumPy, scikit-learn, and Streamlit. By default, it trains on 13,320 historical Bengaluru property listings from the CC0 Kaggle dataset linked below. It cleans real listing fields, fits Linear Regression, evaluates a held-out split, persists the model, and provides interactive estimates.
+A Streamlit house-price model built with Python, Pandas, NumPy, scikit-learn, and Linear Regression. It uses a public 2023 MagicBricks listing scrape, keeps sale listings separate from rentals, converts listing areas to square feet, maps cities to states, and displays estimates in INR.
 
-> This is historical listing data, roughly from 2017, not a live feed or verified final sale-price record. The model's validation scores describe a random holdout from this same historical dataset; they do not establish current-market accuracy. Treat estimates as educational decision support, not a valuation or appraisal.
+> This is historical asking-price data, not a live feed or verified transaction record. The bundled source supports 8 States plus Chandigarh; it does not contain sale records for every State/UT. The app lists all 36 regions but disables estimates where training data is absent. Upload appropriately sourced data to enable more regions. Metrics are from a random holdout in this historical dataset and do not establish current-market accuracy.
 
 ## Run locally
 
@@ -15,30 +15,36 @@ python -m pip install -r requirements.txt
 streamlit run app.py
 ```
 
-Open the local URL printed by Streamlit. The app loads and cleans the bundled Bengaluru data, then trains a model automatically if no compatible saved model exists. Upload a newer local dataset and press **Train / refresh model** to fit and persist a replacement model.
+Open the local URL printed by Streamlit. The app loads and cleans the bundled India dataset, then trains a model automatically if no compatible saved model exists. Upload a recent canonical CSV and press **Train / refresh model** to fit and persist a replacement model.
 
-## Data source and cleaning
+## Data Source and Cleaning
 
-The bundled [`Bengaluru_House_Data.csv`](data/Bengaluru_House_Data.csv) comes from [Bengaluru House Price Data on Kaggle](https://www.kaggle.com/datasets/amitabhajoy/bengaluru-house-price-data), licensed CC0 1.0. The source contains 13,320 listings. Its `price` values are in lakhs; the app multiplies them by 100,000 to convert to INR. Area ranges are converted to their midpoint, non-square-foot units are converted to square feet, bedroom counts are parsed from the `size` field, and incomplete records are removed. Source listings outside ₹1,500–₹25,000 per sq ft are screened as likely outliers; this can exclude unusual low-cost or luxury properties. Locations with fewer than 20 training examples are grouped as `Other`.
+The bundled [`India_House_Prices_2023.csv`](data/India_House_Prices_2023.csv) is from [House Prices in India 2023 on Kaggle](https://www.kaggle.com/datasets/rajarshiroy0123/house-prices-in-india-2023), marked CC0 1.0. Its publisher describes the data as scraped from MagicBricks and says it covers metropolitan areas. The app filters `RentOrSale` to `Sale`, maps the source's named cities to States/UTs, converts supported carpet-area units to square feet, and excludes rows with missing area, unknown cities, or prices outside ₹1,000–₹1,50,000 per sq ft. The source's `exactPrice` is interpreted as INR. Only about 6,136 of the original 27,900 mixed sale/rent rows remain after cleaning.
 
-## Uploading data
+## State Coverage
 
-The app accepts the original Bengaluru-style columns (`total_sqft`, `size`, `bath`, `location`, `price`) and applies the same lakh-to-INR conversion. It also accepts a canonical CSV with one property per row and these columns; canonical `price` must already be in INR. Extra columns are ignored.
+The bundled sale records support Bihar, Chandigarh, Chhattisgarh, Goa, Madhya Pradesh, Maharashtra, Rajasthan, Uttar Pradesh, and Uttarakhand. Sikkim has too few cleaned sale records to train a reliable regional category. Other States/UTs appear in the selector as data-needed options, not as estimates. The app requires at least 50 training rows for a State/UT to enable its selector entry.
+
+## Uploading Data
+
+For all-India coverage, upload a canonical CSV with one sale listing per row and these columns. Extra columns are ignored. Canonical `price` must already be in INR.
 
 | Column | Type | Example |
 | --- | --- | --- |
 | `area_sqft` | number | `1650` |
 | `bedrooms` | number | `3` |
 | `bathrooms` | number | `2` |
-| `location` | category | `Whitefield` |
+| `state` | Indian State/UT | `Maharashtra` |
+| `city` | city | `Mumbai` |
+| `property_type` | category | `Apartment` |
 | `price` | number, INR | `12500000` |
 
-For canonical uploads, `price` must be in INR; `12500000` means ₹1,25,00,000. Keep one currency and consistent units throughout the file. At least 20 complete valid records are required. A random 20% holdout is used for evaluation. Metrics are MAE, RMSE, and R².
+`12500000` means ₹1,25,00,000. Use sale prices, not monthly rents, and keep price and area units consistent. At least 20 complete rows are required overall; each State/UT needs at least 50 training rows before its estimates are enabled. A random 20% holdout is used for evaluation. On the bundled cleaned data, the current holdout gives MAE about ₹94 lakh, RMSE about ₹2.36 crore, and R² about 0.623. The large errors are a warning that predictions are rough comparisons, not appraisals.
 
 ## Train from the command line
 
 ```powershell
-python -c "from src.model import load_bengaluru_data, train_model; data = load_bengaluru_data('data/Bengaluru_House_Data.csv'); print(train_model(data, 'models/house_price_model.joblib')['metrics'])"
+python -c "from src.model import load_india_data, train_model; data = load_india_data('data/India_House_Prices_2023.csv'); print(train_model(data, 'models/house_price_model.joblib')['metrics'])"
 ```
 
 The model artifact is written to `models/house_price_model.joblib` and intentionally excluded from Git. It can always be recreated from the app or command above.

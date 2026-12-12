@@ -1,3 +1,3 @@
-`Bengaluru_House_Data.csv` is the CC0 1.0 Bengaluru House Price Data dataset from Kaggle: https://www.kaggle.com/datasets/amitabhajoy/bengaluru-house-price-data
+`India_House_Prices_2023.csv` is the CC0 1.0 House Prices in India 2023 dataset from Kaggle: https://www.kaggle.com/datasets/rajarshiroy0123/house-prices-in-india-2023
 
-It contains historical property listings (roughly a 2017 snapshot), not current listings or verified closing prices. The source `price` column is in lakhs and is converted to INR by the application. See the project README for the cleaning steps and accepted upload formats.
+The publisher describes this as a MagicBricks scrape from metropolitan areas. It mixes sale and rental listings; the application trains on sale rows only. Its exact coverage does not include every Indian State/UT, and listings are not verified closing prices. See the project README for cleaning, coverage, and upload requirements.

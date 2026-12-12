@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 from typing import Any
 
@@ -15,79 +14,135 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 TARGET = "price"
-MODEL_VERSION = 4
+MODEL_VERSION = 5
 NUMERIC_FEATURES = ["area_sqft", "bedrooms", "bathrooms"]
-CATEGORICAL_FEATURES = ["location"]
+CATEGORICAL_FEATURES = ["state", "city", "property_type"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 REQUIRED_COLUMNS = FEATURES + [TARGET]
-SOURCE_COLUMNS = {"total_sqft", "size", "bath", "location", "price"}
-MIN_LOCATION_ROWS = 20
-MIN_PRICE_PER_SQFT_INR = 1_500
-MAX_PRICE_PER_SQFT_INR = 25_000
+INDIA_SOURCE_COLUMNS = {
+    "exactPrice",
+    "RentOrSale",
+    "propertyType",
+    "city",
+    "carpetArea",
+    "carpetAreaUnit",
+    "bedrooms",
+    "bathrooms",
+}
+MIN_STATE_ROWS = 50
+MIN_CATEGORY_ROWS = 20
+MIN_PRICE_PER_SQFT_INR = 1_000
+MAX_PRICE_PER_SQFT_INR = 150_000
+INDIAN_STATES_AND_UTS = [
+    "Andhra Pradesh",
+    "Arunachal Pradesh",
+    "Assam",
+    "Bihar",
+    "Chhattisgarh",
+    "Goa",
+    "Gujarat",
+    "Haryana",
+    "Himachal Pradesh",
+    "Jharkhand",
+    "Karnataka",
+    "Kerala",
+    "Madhya Pradesh",
+    "Maharashtra",
+    "Manipur",
+    "Meghalaya",
+    "Mizoram",
+    "Nagaland",
+    "Odisha",
+    "Punjab",
+    "Rajasthan",
+    "Sikkim",
+    "Tamil Nadu",
+    "Telangana",
+    "Tripura",
+    "Uttar Pradesh",
+    "Uttarakhand",
+    "West Bengal",
+    "Andaman and Nicobar Islands",
+    "Chandigarh",
+    "Dadra and Nagar Haveli and Daman and Diu",
+    "Delhi",
+    "Jammu and Kashmir",
+    "Ladakh",
+    "Lakshadweep",
+    "Puducherry",
+]
+CITY_TO_STATE = {
+    "Agartala": "Tripura",
+    "Bengaluru": "Karnataka",
+    "Bhopal": "Madhya Pradesh",
+    "Chandigarh": "Chandigarh",
+    "Chennai": "Tamil Nadu",
+    "Dehradun": "Uttarakhand",
+    "Gandhinagar": "Gujarat",
+    "Gangtok": "Sikkim",
+    "Goa": "Goa",
+    "Hyderabad": "Telangana",
+    "Jaipur": "Rajasthan",
+    "Kolkata": "West Bengal",
+    "Lucknow": "Uttar Pradesh",
+    "Mumbai": "Maharashtra",
+    "New Delhi": "Delhi",
+    "Patna": "Bihar",
+    "Raipur": "Chhattisgarh",
+}
+AREA_UNIT_TO_SQFT = {
+    "sq-ft": 1,
+    "sq-m": 10.7639,
+    "sq-yrd": 9,
+    "kanal": 5_445,
+    "marla": 272.25,
+    "acre": 43_560,
+}
 
 
-def _parse_area_sqft(value: Any) -> float:
-    if pd.isna(value):
+def _parse_carpet_area(value: Any, unit: Any) -> float:
+    if pd.isna(value) or pd.isna(unit):
         return float("nan")
-    text = str(value).strip().lower().replace(",", "")
-    measurements = [float(number) for number in re.findall(r"\d+(?:\.\d+)?", text)]
-    if not measurements:
+    try:
+        area = float(value)
+    except (TypeError, ValueError):
         return float("nan")
-    area = sum(measurements) / len(measurements)
-    if "meter" in text:
-        multiplier = 10.7639
-    elif "yard" in text:
-        multiplier = 9
-    elif "acre" in text:
-        multiplier = 43_560
-    elif "cent" in text:
-        multiplier = 435.6
-    elif "guntha" in text:
-        multiplier = 1_089
-    elif "ground" in text:
-        multiplier = 2_400
-    elif "perch" in text:
-        multiplier = 272.25
-    else:
-        multiplier = 1
-    return area * multiplier
-
-
-def _parse_bedrooms(value: Any) -> float:
-    if pd.isna(value):
-        return float("nan")
-    text = str(value).strip().lower()
-    if re.search(r"\brk\b", text):
-        return 0
-    match = re.search(r"\d+", text)
-    return float(match.group()) if match else float("nan")
+    multiplier = AREA_UNIT_TO_SQFT.get(str(unit).strip().lower())
+    return area * multiplier if multiplier is not None else float("nan")
 
 
 def prepare_training_data(data: pd.DataFrame) -> pd.DataFrame:
-    is_bengaluru_source = SOURCE_COLUMNS.issubset(data.columns)
-    if is_bengaluru_source:
+    is_india_source = INDIA_SOURCE_COLUMNS.issubset(data.columns)
+    if is_india_source:
+        sale_rows = data.loc[data["RentOrSale"].astype(str).str.strip().str.lower() == "sale"].copy()
+        city = sale_rows["city"].astype(str).str.strip().replace(
+            {"Bangalore": "Bengaluru", "New-Delhi": "New Delhi"}
+        )
         prepared = pd.DataFrame(
             {
-                "area_sqft": data["total_sqft"].map(_parse_area_sqft),
-                "bedrooms": data["size"].map(_parse_bedrooms),
-                "bathrooms": pd.to_numeric(data["bath"], errors="coerce"),
-                "location": data["location"],
-                "price": pd.to_numeric(data["price"], errors="coerce") * 100_000,
+                "area_sqft": [
+                    _parse_carpet_area(area, unit)
+                    for area, unit in zip(sale_rows["carpetArea"], sale_rows["carpetAreaUnit"])
+                ],
+                "bedrooms": pd.to_numeric(sale_rows["bedrooms"], errors="coerce"),
+                "bathrooms": pd.to_numeric(sale_rows["bathrooms"], errors="coerce"),
+                "state": city.map(CITY_TO_STATE),
+                "city": city,
+                "property_type": sale_rows["propertyType"],
+                "price": pd.to_numeric(sale_rows["exactPrice"], errors="coerce"),
             }
         )
     elif set(REQUIRED_COLUMNS).issubset(data.columns):
         prepared = data[REQUIRED_COLUMNS].copy()
     else:
         missing_canonical = sorted(set(REQUIRED_COLUMNS) - set(data.columns))
-        missing_source = sorted(SOURCE_COLUMNS - set(data.columns))
         raise ValueError(
-            "CSV must use either canonical columns "
-            f"({', '.join(REQUIRED_COLUMNS)}) or Bengaluru source columns "
-            f"({', '.join(sorted(SOURCE_COLUMNS))}). Missing canonical columns: "
-            f"{', '.join(missing_canonical)}."
+            "CSV must use canonical columns "
+            f"({', '.join(REQUIRED_COLUMNS)}) or the India 2023 source schema. "
+            f"Missing canonical columns: {', '.join(missing_canonical)}."
         )
     cleaned = validate_data(prepared)
-    if is_bengaluru_source:
+    if is_india_source:
         price_per_sqft = cleaned[TARGET] / cleaned["area_sqft"]
         cleaned = cleaned[
             price_per_sqft.between(
@@ -95,11 +150,11 @@ def prepare_training_data(data: pd.DataFrame) -> pd.DataFrame:
             )
         ].reset_index(drop=True)
         if len(cleaned) < 20:
-            raise ValueError("Too few Bengaluru records remain after price-per-square-foot screening.")
+            raise ValueError("Too few sale listings remain after data cleaning.")
     return cleaned
 
 
-def load_bengaluru_data(path: str | Path) -> pd.DataFrame:
+def load_india_data(path: str | Path) -> pd.DataFrame:
     return prepare_training_data(pd.read_csv(path))
 
 
@@ -117,8 +172,12 @@ def validate_data(data: pd.DataFrame) -> pd.DataFrame:
         & (cleaned["bathrooms"] > 0)
         & (cleaned[TARGET] > 0)
     ]
-    cleaned["location"] = cleaned["location"].astype(str).str.strip()
-    cleaned = cleaned[cleaned["location"] != ""]
+    for column in CATEGORICAL_FEATURES:
+        cleaned[column] = cleaned[column].astype(str).str.strip()
+        cleaned = cleaned[cleaned[column] != ""]
+    unknown_states = sorted(set(cleaned["state"]) - set(INDIAN_STATES_AND_UTS))
+    if unknown_states:
+        raise ValueError(f"Unknown Indian States/UTs: {', '.join(unknown_states)}")
     if len(cleaned) < 20:
         raise ValueError("At least 20 valid rows are required to train and evaluate the model.")
     return cleaned.reset_index(drop=True)
@@ -147,19 +206,18 @@ def train_model(
     X_train, X_test, y_train, y_test = train_test_split(
         X, y, test_size=0.2, random_state=42
     )
-    common_locations = set(
-        X_train["location"].value_counts().loc[lambda counts: counts >= MIN_LOCATION_ROWS].index
-    )
-    if not common_locations:
-        common_locations = set(X_train["location"].unique())
+    common_values: dict[str, list[str]] = {}
     X_train = X_train.copy()
     X_test = X_test.copy()
-    X_train["location"] = X_train["location"].where(
-        X_train["location"].isin(common_locations), "Other"
-    )
-    X_test["location"] = X_test["location"].where(
-        X_test["location"].isin(common_locations), "Other"
-    )
+    for column in CATEGORICAL_FEATURES:
+        minimum_rows = MIN_STATE_ROWS if column == "state" else MIN_CATEGORY_ROWS
+        counts = X_train[column].value_counts()
+        common = set(counts[counts >= minimum_rows].index)
+        if not common:
+            common = set(counts.index)
+        common_values[column] = sorted(common)
+        X_train[column] = X_train[column].where(X_train[column].isin(common), "Other")
+        X_test[column] = X_test[column].where(X_test[column].isin(common), "Other")
     preprocessing = ColumnTransformer(
         [
             ("numeric", StandardScaler(), NUMERIC_FEATURES),
@@ -182,9 +240,24 @@ def train_model(
         },
         "rows": len(cleaned),
         "feature_options": {
-            "location": sorted(X_train["location"].unique().tolist())
+            "states": sorted(
+                state for state in common_values["state"] if state != "Other"
+            ),
+            "cities_by_state": {
+                state: sorted(
+                    city
+                    for city in X_train.loc[X_train["state"] == state, "city"].unique()
+                    if city != "Other"
+                )
+                for state in common_values["state"]
+                if state != "Other"
+            },
+            "property_type": sorted(X_train["property_type"].unique().tolist()),
         },
-        "common_locations": sorted(common_locations),
+        "state_counts": {
+            state: int(count) for state, count in cleaned["state"].value_counts().items()
+        },
+        "common_values": common_values,
         "coefficients": get_model_coefficients(pipeline),
         "feature_ranges": {
             column: [float(cleaned[column].min()), float(cleaned[column].max())]
@@ -211,8 +284,8 @@ def predict_price(bundle: dict[str, Any], features: dict[str, Any] | pd.DataFram
     if missing:
         raise ValueError(f"Missing prediction features: {', '.join(missing)}")
     row = row[FEATURES].copy()
-    if "common_locations" in bundle:
-        row["location"] = row["location"].where(
-            row["location"].isin(bundle["common_locations"]), "Other"
-        )
+    for column in CATEGORICAL_FEATURES:
+        common = bundle.get("common_values", {}).get(column)
+        if common is not None:
+            row[column] = row[column].where(row[column].isin(common), "Other")
     return float(bundle["pipeline"].predict(row)[0])
