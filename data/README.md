@@ -1,0 +1,1 @@
+Place a properly sourced housing CSV here if you want to version a small, public dataset. The Streamlit app also accepts CSV uploads directly. The bundled demo data is generated in code and is deliberately not presented as real market data.

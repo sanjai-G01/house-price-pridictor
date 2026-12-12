@@ -1,0 +1,173 @@
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from src.model import (
+    CATEGORICAL_FEATURES,
+    NUMERIC_FEATURES,
+    TARGET,
+    get_model_coefficients,
+    load_model,
+    make_sample_data,
+    predict_price,
+    train_model,
+)
+
+ROOT = Path(__file__).parent
+MODEL_PATH = ROOT / "models" / "house_price_model.joblib"
+
+st.set_page_config(page_title="Hearth | House Price Studio", page_icon="⌂", layout="wide")
+st.markdown(
+    """
+    <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700&display=swap');
+    :root { color-scheme:dark; --ink:#edf2e8; --muted:#a0afa6; --paper:#0e1513; --panel:#151e1b; --green:#a6d0a4; --lime:#d8ee78; --line:#2b3933; }
+    .stApp { background:linear-gradient(135deg,#111a17 0%,#0d1412 52%,#121a17 100%); color:var(--ink); font-family:'DM Sans',sans-serif; }
+    [data-testid="stAppViewContainer"] { background:repeating-linear-gradient(0deg,transparent 0,transparent 47px,rgba(177,205,181,.025) 48px),repeating-linear-gradient(90deg,transparent 0,transparent 47px,rgba(177,205,181,.025) 48px); }
+    [data-testid="stHeader"] { background:rgba(14,21,19,.78); }
+    [data-testid="stSidebar"] { background:linear-gradient(180deg,#17211d 0%,#111815 100%); border-right:1px solid var(--line); }
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p { color:var(--muted); }
+    .block-container { max-width:1200px; padding-top:2.5rem; padding-bottom:4rem; }
+    h1,h2,h3 { color:var(--ink); font-family:'Playfair Display',serif !important; letter-spacing:0 !important; }
+    p, label, [data-testid="stCaptionContainer"] { color:var(--muted); }
+    .eyebrow { font:500 11px 'DM Mono',monospace; letter-spacing:1.5px; color:var(--lime); text-transform:uppercase; }
+    .hero { border-bottom:1px solid var(--line); padding:0 0 25px; margin-bottom:28px; }
+    .hero h1 { font-size:42px; margin:4px 0 7px; }
+    .hero p { color:var(--muted); margin:0; max-width:650px; }
+    .estimate { background:linear-gradient(115deg,#20392e,#172a23); border:1px solid #3b5946; border-left:4px solid var(--lime); color:#fff; border-radius:5px; padding:24px 26px; margin:14px 0 22px; box-shadow:0 14px 32px rgba(0,0,0,.18); }
+    .estimate-label { font:500 11px 'DM Mono',monospace; color:var(--lime); letter-spacing:1.2px; text-transform:uppercase; }
+    .estimate-value { font:700 38px 'Playfair Display',serif; margin-top:5px; }
+    .metric { border-top:2px solid var(--green); padding-top:12px; }
+    .metric-label { font:500 10px 'DM Mono',monospace; color:var(--muted); text-transform:uppercase; letter-spacing:1px; }
+    .metric-value { font-size:21px; font-weight:700; color:var(--ink); margin-top:4px; }
+    div.stButton > button[kind="primary"],button[kind="primaryFormSubmit"] { background:var(--lime); border:1px solid var(--lime); color:#172018; font-weight:700; transition:background .16s ease,transform .16s ease; }
+    div.stButton > button[kind="primary"]:hover,button[kind="primaryFormSubmit"]:hover { background:#e4f698; border-color:#e4f698; color:#172018; transform:translateY(-1px); }
+    div.stButton > button,button[kind="secondary"],button[kind="tertiary"] { border-radius:4px; }
+    [data-testid="stMetric"] { background:linear-gradient(145deg,#19231f,#141c19); padding:14px 16px; border:1px solid var(--line); border-radius:4px; }
+    [data-testid="stMetricLabel"] { color:var(--muted); }
+    [data-testid="stMetricValue"] { color:var(--ink); }
+    [data-baseweb="input"] > div,[data-baseweb="select"] > div { background:#111916; border-color:#394940; }
+    [data-baseweb="input"] input,[data-baseweb="select"] input { color:var(--ink); }
+    [data-baseweb="select"] svg { fill:var(--green); }
+    [data-testid="stFileUploaderDropzone"] { background:#141d19; border:1px dashed #516458; }
+    [data-testid="stDataFrame"] { border:1px solid var(--line); border-radius:4px; overflow:hidden; }
+    [data-testid="stAlert"] { background:#19231f; border:1px solid var(--line); }
+    .note { color:var(--muted); font-size:13px; }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+st.markdown(
+    '<div class="hero"><div class="eyebrow">PROPERTY ANALYTICS / MODEL 01</div>'
+    '<h1>Hearth Price Studio</h1>'
+    '<p>Explore the signals behind a home\'s estimated value. Train a transparent linear model, then try a property profile.</p></div>',
+    unsafe_allow_html=True,
+)
+
+with st.sidebar:
+    st.markdown("### Model workspace")
+    st.caption("Bring a CSV of housing records or explore with the included generated demo data.")
+    uploaded_file = st.file_uploader("Upload housing CSV", type=["csv"])
+    if uploaded_file:
+        try:
+            training_data = pd.read_csv(uploaded_file)
+            st.success(f"Loaded {len(training_data):,} rows")
+        except Exception as error:
+            st.error(f"Could not read CSV: {error}")
+            training_data = make_sample_data()
+    else:
+        training_data = make_sample_data()
+        st.info("Using generated demo data. Replace it with real data for meaningful estimates.")
+    if st.button("Train / refresh model", type="primary", width="stretch"):
+        try:
+            with st.spinner("Cleaning data and fitting Linear Regression..."):
+                bundle = train_model(training_data, MODEL_PATH)
+            st.session_state["model_bundle"] = bundle
+            st.success("Model trained and saved.")
+        except Exception as error:
+            st.error(str(error))
+
+if "model_bundle" not in st.session_state:
+    try:
+        st.session_state["model_bundle"] = load_model(MODEL_PATH)
+    except (FileNotFoundError, KeyError, ValueError):
+        st.session_state["model_bundle"] = train_model(make_sample_data(), MODEL_PATH)
+
+bundle = st.session_state["model_bundle"]
+if "coefficients" not in bundle:
+    bundle["coefficients"] = get_model_coefficients(bundle["pipeline"])
+    st.session_state["model_bundle"] = bundle
+metrics = bundle["metrics"]
+left, right = st.columns([1.15, 0.85], gap="large")
+with left:
+    st.markdown("### Property profile")
+    st.caption("Adjust the details to see how the trained model responds.")
+    ranges = bundle["feature_ranges"]
+    with st.form("prediction_form"):
+        numeric_left, numeric_right = st.columns(2)
+        with numeric_left:
+            area = st.number_input("Floor area (sq ft)", min_value=100, value=1800, step=50)
+            bedrooms = st.number_input("Bedrooms", min_value=0, max_value=20, value=3, step=1)
+            age = st.number_input("Property age (years)", min_value=0, max_value=200, value=12, step=1)
+        with numeric_right:
+            bathrooms = st.number_input("Bathrooms", min_value=0, max_value=20, value=2, step=1)
+            distance = st.number_input("Distance to city (km)", min_value=0.0, value=7.5, step=0.5)
+            location_options = bundle["feature_options"]["location"]
+            location = st.selectbox("Location", location_options)
+        property_type = st.selectbox("Property type", bundle["feature_options"]["property_type"])
+        submitted = st.form_submit_button("Estimate property value", type="primary", use_container_width=True)
+    if submitted:
+        try:
+            estimate = predict_price(
+                bundle,
+                {
+                    "area_sqft": area,
+                    "bedrooms": bedrooms,
+                    "bathrooms": bathrooms,
+                    "age_years": age,
+                    "distance_to_city_km": distance,
+                    "location": location,
+                    "property_type": property_type,
+                },
+            )
+            st.markdown(
+                f'<div class="estimate"><div class="estimate-label">Estimated market value</div>'
+                f'<div class="estimate-value">${estimate:,.0f}</div></div>',
+                unsafe_allow_html=True,
+            )
+            outside_range = any(
+                value < ranges[name][0] or value > ranges[name][1]
+                for name, value in {
+                    "area_sqft": area,
+                    "bedrooms": bedrooms,
+                    "bathrooms": bathrooms,
+                    "age_years": age,
+                    "distance_to_city_km": distance,
+                }.items()
+            )
+            if outside_range:
+                st.warning("One or more values are outside the training data range; treat this estimate cautiously.")
+            st.caption("Model estimate only, not a professional appraisal or financial advice.")
+        except Exception as error:
+            st.error(f"Prediction failed: {error}")
+
+with right:
+    st.markdown("### Validation snapshot")
+    st.caption(f"Held-out test set · {bundle['rows']:,} cleaned records")
+    st.metric("Mean absolute error", f"${metrics['mae']:,.0f}", help="Average absolute difference between predicted and observed test prices.")
+    st.metric("Root mean squared error", f"${metrics['rmse']:,.0f}", help="Penalizes larger prediction errors more heavily.")
+    st.metric("R² score", f"{metrics['r2']:.3f}", help="Fraction of test-set price variation explained by the model.")
+    st.markdown("### Feature signals")
+    st.caption("Largest absolute Linear Regression coefficients. Numeric effects are per standard deviation; category effects are relative to the reference category.")
+    coefficient_data = pd.DataFrame(bundle["coefficients"])
+    coefficient_data["abs_effect"] = coefficient_data["price_effect"].abs()
+    coefficient_data = coefficient_data.nlargest(6, "abs_effect").drop(columns="abs_effect")
+    coefficient_data["price_effect"] = coefficient_data["price_effect"].map(lambda value: f"${value:+,.0f}")
+    st.dataframe(coefficient_data, width="stretch", hide_index=True)
+    st.markdown("### Training data")
+    st.caption("Expected columns: " + ", ".join(NUMERIC_FEATURES + CATEGORICAL_FEATURES + [TARGET]))
+    with st.expander("Preview current source data"):
+        st.dataframe(training_data.head(12), width="stretch", hide_index=True)
+    st.markdown('<p class="note">Linear Regression · StandardScaler · OneHotEncoder</p>', unsafe_allow_html=True)
