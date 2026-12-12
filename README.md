@@ -30,9 +30,9 @@ The CSV must include one row per property and these columns. Extra columns are i
 | `distance_to_city_km` | number | `7.5` |
 | `location` | category | `North` |
 | `property_type` | category | `Apartment` |
-| `price` | number | `425000` |
+| `price` | number | `12500000` |
 
-Use consistent units and currency throughout the file. At least 20 complete, valid rows are required. Rows with missing or non-numeric required values and non-positive area or price are removed. A random 20% holdout is used for evaluation. Metrics are MAE, RMSE, and R².
+`price` must be in Indian rupees (INR); for example, `12500000` means ₹1,25,00,000. Keep one currency and consistent units throughout the file. At least 20 complete, valid rows are required. Rows with missing or non-numeric required values and non-positive area or price are removed. A random 20% holdout is used for evaluation. Metrics are MAE, RMSE, and R².
 
 ## Train from the command line
 

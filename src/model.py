@@ -14,6 +14,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 TARGET = "price"
+MODEL_VERSION = 3
 NUMERIC_FEATURES = [
     "area_sqft",
     "bedrooms",
@@ -39,21 +40,21 @@ def make_sample_data(rows: int = 800, random_state: int = 42) -> pd.DataFrame:
     age = rng.integers(0, 65, rows)
     distance = np.round(rng.uniform(0.5, 28, rows), 1)
     location_premium = pd.Series(location).map(
-        {"Central": 85000, "North": 42000, "South": 18000, "East": 30000, "West": 52000}
+        {"Central": 2_200_000, "North": 1_000_000, "South": 450_000, "East": 700_000, "West": 1_350_000}
     ).to_numpy()
     type_premium = pd.Series(property_type).map(
-        {"Apartment": 0, "Townhouse": 65000, "Detached": 135000}
+        {"Apartment": 0, "Townhouse": 2_500_000, "Detached": 5_500_000}
     ).to_numpy()
     price = (
-        65000
-        + area * 245
-        + bedrooms * 9000
-        + bathrooms * 12500
-        - age * 1650
-        - distance * 2400
+        1_500_000
+        + area * 4_800
+        + bedrooms * 175_000
+        + bathrooms * 250_000
+        - age * 18_000
+        - distance * 45_000
         + location_premium
         + type_premium
-        + rng.normal(0, 42000, rows)
+        + rng.normal(0, 800_000, rows)
     )
     return pd.DataFrame(
         {
@@ -64,7 +65,7 @@ def make_sample_data(rows: int = 800, random_state: int = 42) -> pd.DataFrame:
             "distance_to_city_km": distance,
             "location": location,
             "property_type": property_type,
-            "price": np.maximum(price, 45000).round(0),
+            "price": np.maximum(price, 3_000_000).round(0),
         }
     )
 
@@ -117,6 +118,7 @@ def train_model(data: pd.DataFrame, model_path: str | Path | None = None) -> dic
     pipeline.fit(X_train, y_train)
     predictions = pipeline.predict(X_test)
     bundle: dict[str, Any] = {
+        "model_version": MODEL_VERSION,
         "pipeline": pipeline,
         "metrics": {
             "mae": float(mean_absolute_error(y_test, predictions)),

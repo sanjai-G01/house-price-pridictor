@@ -3,8 +3,10 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from src.formatting import format_inr
 from src.model import (
     CATEGORICAL_FEATURES,
+    MODEL_VERSION,
     NUMERIC_FEATURES,
     TARGET,
     get_model_coefficients,
@@ -35,13 +37,14 @@ st.markdown(
     .hero { border-bottom:1px solid var(--line); padding:0 0 25px; margin-bottom:28px; }
     .hero h1 { font-size:42px; margin:4px 0 7px; }
     .hero p { color:var(--muted); margin:0; max-width:650px; }
-    .estimate { background:linear-gradient(115deg,#20392e,#172a23); border:1px solid #3b5946; border-left:4px solid var(--lime); color:#fff; border-radius:5px; padding:24px 26px; margin:14px 0 22px; box-shadow:0 14px 32px rgba(0,0,0,.18); }
-    .estimate-label { font:500 11px 'DM Mono',monospace; color:var(--lime); letter-spacing:1.2px; text-transform:uppercase; }
-    .estimate-value { font:700 38px 'Playfair Display',serif; margin-top:5px; }
+    .estimate { background:linear-gradient(115deg,#e4f698,#c6e878); border:1px solid #edfbb5; border-left:5px solid #f5ffd1; color:#152018; border-radius:5px; padding:24px 26px; margin:14px 0 22px; box-shadow:0 14px 32px rgba(0,0,0,.28); }
+    .estimate-label { font:700 11px 'DM Mono',monospace; color:#344927; letter-spacing:1.2px; text-transform:uppercase; }
+    .estimate-value { font:700 38px 'Playfair Display',serif; color:#111a13; margin-top:5px; }
     .metric { border-top:2px solid var(--green); padding-top:12px; }
     .metric-label { font:500 10px 'DM Mono',monospace; color:var(--muted); text-transform:uppercase; letter-spacing:1px; }
     .metric-value { font-size:21px; font-weight:700; color:var(--ink); margin-top:4px; }
     div.stButton > button[kind="primary"],button[kind="primaryFormSubmit"] { background:var(--lime); border:1px solid var(--lime); color:#172018; font-weight:700; transition:background .16s ease,transform .16s ease; }
+    div.stButton > button[kind="primary"] p,[data-testid="stFormSubmitButton"] button p { color:#172018 !important; font-weight:700; }
     div.stButton > button[kind="primary"]:hover,button[kind="primaryFormSubmit"]:hover { background:#e4f698; border-color:#e4f698; color:#172018; transform:translateY(-1px); }
     div.stButton > button,button[kind="secondary"],button[kind="tertiary"] { border-radius:4px; }
     [data-testid="stMetric"] { background:linear-gradient(145deg,#19231f,#141c19); padding:14px 16px; border:1px solid var(--line); border-radius:4px; }
@@ -89,9 +92,12 @@ with st.sidebar:
         except Exception as error:
             st.error(str(error))
 
-if "model_bundle" not in st.session_state:
+if st.session_state.get("model_bundle", {}).get("model_version") != MODEL_VERSION:
     try:
-        st.session_state["model_bundle"] = load_model(MODEL_PATH)
+        saved_bundle = load_model(MODEL_PATH)
+        if saved_bundle.get("model_version") != MODEL_VERSION:
+            raise ValueError("Saved model uses an older price scale.")
+        st.session_state["model_bundle"] = saved_bundle
     except (FileNotFoundError, KeyError, ValueError):
         st.session_state["model_bundle"] = train_model(make_sample_data(), MODEL_PATH)
 
@@ -117,7 +123,7 @@ with left:
             location_options = bundle["feature_options"]["location"]
             location = st.selectbox("Location", location_options)
         property_type = st.selectbox("Property type", bundle["feature_options"]["property_type"])
-        submitted = st.form_submit_button("Estimate property value", type="primary", use_container_width=True)
+        submitted = st.form_submit_button("Estimate property value", type="primary", width="stretch")
     if submitted:
         try:
             estimate = predict_price(
@@ -134,7 +140,7 @@ with left:
             )
             st.markdown(
                 f'<div class="estimate"><div class="estimate-label">Estimated market value</div>'
-                f'<div class="estimate-value">${estimate:,.0f}</div></div>',
+                f'<div class="estimate-value">{format_inr(estimate)}</div></div>',
                 unsafe_allow_html=True,
             )
             outside_range = any(
@@ -156,15 +162,17 @@ with left:
 with right:
     st.markdown("### Validation snapshot")
     st.caption(f"Held-out test set · {bundle['rows']:,} cleaned records")
-    st.metric("Mean absolute error", f"${metrics['mae']:,.0f}", help="Average absolute difference between predicted and observed test prices.")
-    st.metric("Root mean squared error", f"${metrics['rmse']:,.0f}", help="Penalizes larger prediction errors more heavily.")
+    st.metric("Mean absolute error", format_inr(metrics["mae"]), help="Average absolute difference between predicted and observed test prices, in INR.")
+    st.metric("Root mean squared error", format_inr(metrics["rmse"]), help="Penalizes larger prediction errors more heavily, in INR.")
     st.metric("R² score", f"{metrics['r2']:.3f}", help="Fraction of test-set price variation explained by the model.")
     st.markdown("### Feature signals")
     st.caption("Largest absolute Linear Regression coefficients. Numeric effects are per standard deviation; category effects are relative to the reference category.")
     coefficient_data = pd.DataFrame(bundle["coefficients"])
     coefficient_data["abs_effect"] = coefficient_data["price_effect"].abs()
     coefficient_data = coefficient_data.nlargest(6, "abs_effect").drop(columns="abs_effect")
-    coefficient_data["price_effect"] = coefficient_data["price_effect"].map(lambda value: f"${value:+,.0f}")
+    coefficient_data["price_effect"] = coefficient_data["price_effect"].map(
+        lambda value: format_inr(value, show_sign=True)
+    )
     st.dataframe(coefficient_data, width="stretch", hide_index=True)
     st.markdown("### Training data")
     st.caption("Expected columns: " + ", ".join(NUMERIC_FEATURES + CATEGORICAL_FEATURES + [TARGET]))
